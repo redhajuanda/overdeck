@@ -71,7 +71,7 @@ def row(name, model, effort, r):
 
 
 def from_plan(plan_dir):
-    """(transcript, since, until) for a plan: its `Run:` line + this workspace's newest transcript."""
+    """(transcript, since, until) for a plan: its `Run:` line + the transcript whose subagents implemented it."""
     plan_dir = Path(plan_dir)
     m = re.search(r"^Run:\s*(\S+)\s*→\s*(\S*)", (plan_dir / "plan.md").read_text(), re.M)
     if not m:
@@ -79,10 +79,24 @@ def from_plan(plan_dir):
     root = Path.cwd().resolve()
     projects = Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(root))
     candidates = sorted(projects.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    # Several sessions can mention a plan (a session board, a forwarded message); the one that ran it
+    # spawned the subagents, and ws-implement names them "Implement <repo> <plan id>".
+    plan_id = plan_dir.name.split("_", 1)[0]
+    mentions = []
     for path in candidates:
         with open(path, encoding="utf-8", errors="ignore") as f:
-            if any(plan_dir.name in line for line in f):
+            if not any(plan_dir.name in line for line in f):
+                continue
+        mentions.append(path)
+        for meta in (path.with_suffix("") / "subagents").glob("agent-*.meta.json"):
+            try:
+                desc = json.loads(meta.read_text()).get("description", "")
+            except (OSError, ValueError):
+                continue
+            if desc.startswith("Implement ") and plan_id in desc.split():
                 return path, m.group(1), m.group(2) or None
+    if mentions:
+        return mentions[0], m.group(1), m.group(2) or None
     sys.exit(f"no Claude Code transcript in {projects} mentions {plan_dir.name}")
 
 
